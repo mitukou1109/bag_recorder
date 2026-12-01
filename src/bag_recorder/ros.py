@@ -5,7 +5,9 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 # Constants
@@ -17,6 +19,8 @@ EXCLUDED_TOPICS = [
 ROS_VERSION_ENV = "ROS_VERSION"
 ROS2_VERSION_VALUE = "2"
 SHUTDOWN_TIMEOUT_SECONDS = 5
+PARAM_DUMP_TIMEOUT_SECONDS = 10
+BAG_START_TIMEOUT_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -94,12 +98,64 @@ def fetch_topic_list(command: List[str]) -> List[str]:
     return topics
 
 
+def fetch_node_list() -> list[str]:
+    """Fetch the ROS 2 node names available for parameter recording."""
+    result = subprocess.run(["ros2", "node", "list"], capture_output=True, text=True)
+
+    if result.returncode:
+        print(f"Error fetching nodes: {result.stderr.strip()}", file=sys.stderr)
+        return []
+
+    return sorted(set(result.stdout.split()))
+
+
+def _dump_node_parameters(node: str, destination: Path) -> None:
+    """Write the YAML returned by ROS 2 for one node."""
+    try:
+        result = subprocess.run(
+            ["ros2", "param", "dump", node],
+            capture_output=True,
+            text=True,
+            timeout=PARAM_DUMP_TIMEOUT_SECONDS,
+        )
+        if result.returncode or not result.stdout.strip():
+            reason = result.stderr.strip() or "no YAML returned"
+            print(f"Error dumping parameters for {node}: {reason}", file=sys.stderr)
+            return
+
+        with destination.open("x") as output:
+            output.write(result.stdout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Error dumping parameters for {node}: {error}", file=sys.stderr)
+
+
+def _dump_bag_parameters(
+    process: subprocess.Popen, bag_dir: Path, nodes: Sequence[str]
+) -> None:
+    """Wait for rosbag2 to create its output directory, then dump parameters."""
+    deadline = time.monotonic() + BAG_START_TIMEOUT_SECONDS
+    while not bag_dir.is_dir():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            print(f"Bag directory unavailable for parameter dumps: {bag_dir}", file=sys.stderr)
+            return
+        time.sleep(0.05)
+
+    for node in nodes:
+        filename = node.lstrip("/").replace("/", "__") + ".yaml"
+        if filename == "metadata.yaml":
+            print(f"Cannot dump parameters for {node}: {filename} is reserved", file=sys.stderr)
+            continue
+
+        _dump_node_parameters(node, bag_dir / filename)
+
+
 def record_bag(
     config: RosConfig,
     selections: List[Tuple[str, int]],
     additional_args: List[str],
     *,
     suffix: str = "",
+    parameter_nodes: Sequence[str] = (),
 ) -> None:
     """Start ROS bag recording.
 
@@ -108,6 +164,7 @@ def record_bag(
         selections: Topics with their assigned process index
         additional_args: Additional command line arguments
         suffix: Text inserted before the process index
+        parameter_nodes: ROS 2 nodes to dump at recording start
     """
     if not selections:
         return
@@ -118,42 +175,66 @@ def record_bag(
 
     additional_args = list(additional_args)
     naming = BagNameConfig(
-        output_name=_extract_output_name(additional_args, config.output_flag),
+        output_name=_extract_output_name(additional_args, config),
         timestamp=time.strftime(config.timestamp_format),
         suffix=suffix,
     )
 
     processes = []
-    for process_index in sorted(grouped_topics):
-        topics = grouped_topics[process_index]
-        output_args = _build_output_args(
-            config, naming, process_index
-        )
-        processes.append(
-            subprocess.Popen(
-                config.bag_record_cmd + output_args + topics + additional_args,
-                start_new_session=True,
-            )
-        )
+    first_bag = None
+    dump_parameters = config is ROS2_CONFIG and bool(parameter_nodes)
 
     try:
+        for process_index in sorted(grouped_topics):
+            topics = grouped_topics[process_index]
+            output_args = _build_output_args(config, naming, process_index)
+            if dump_parameters and not processes:
+                first_bag = Path(output_args[1])
+                if first_bag.exists():
+                    print(f"Bag output already exists: {first_bag}", file=sys.stderr)
+                    return
+
+            processes.append(
+                subprocess.Popen(
+                    config.bag_record_cmd + output_args + topics + additional_args,
+                    start_new_session=True,
+                )
+            )
+
+        if first_bag is not None:
+            _dump_bag_parameters(processes[0], first_bag, parameter_nodes)
+
         for process in processes:
             process.wait()
     except KeyboardInterrupt:
         _shutdown_processes(processes)
+    except OSError:
+        _shutdown_processes(processes)
+        raise
 
 
-def _extract_output_name(args: List[str], output_flag: str) -> str | None:
-    """Remove and return the output name passed by the user, if any."""
-    if output_flag not in args:
-        return None
-    try:
-        idx = args.index(output_flag)
-        output_name = args[idx + 1]
-        del args[idx:idx + 2]
-        return output_name
-    except (ValueError, IndexError):
-        return None
+def _extract_output_name(args: List[str], config: RosConfig) -> str | None:
+    """Remove output options and return the last supplied name."""
+    flags = {config.output_flag}
+    if config is ROS2_CONFIG:
+        flags.add("--output")
+
+    name = None
+    index = 0
+    while index < len(args):
+        flag, separator, value = args[index].partition("=")
+        if flag not in flags:
+            index += 1
+        elif separator:
+            name = value
+            del args[index]
+        elif index + 1 < len(args):
+            name = args[index + 1]
+            del args[index:index + 2]
+        else:
+            break
+
+    return name
 
 
 def _build_output_args(

@@ -4,8 +4,14 @@ import argparse
 import sys
 
 from bag_recorder.cache import get_cache_path, load_cached_selection, save_selection
-from bag_recorder.ros import fetch_topic_list, get_ros_config, record_bag
-from bag_recorder.ui import select_topics
+from bag_recorder.ros import (
+    ROS2_CONFIG,
+    fetch_node_list,
+    fetch_topic_list,
+    get_ros_config,
+    record_bag,
+)
+from bag_recorder.ui import select_recording
 
 
 def main() -> None:
@@ -31,9 +37,12 @@ def main() -> None:
             cache_path, topics
         )
 
-        # Select topics interactively
-        selected_topics = select_topics(
-            topics, cached_selection, cached_process_indices
+        # Select topics and parameter nodes interactively
+        selected_topics, selected_nodes = select_recording(
+            topics,
+            cached_selection,
+            cached_process_indices,
+            nodes=fetch_node_list() if ros_config is ROS2_CONFIG else None,
         )
 
         if not selected_topics:
@@ -43,7 +52,13 @@ def main() -> None:
         save_selection(cache_path, selected_topics)
 
         # Record bag
-        record_bag(ros_config, selected_topics, additional_args, suffix=args.suffix)
+        record_bag(
+            ros_config,
+            selected_topics,
+            additional_args,
+            suffix=args.suffix,
+            parameter_nodes=selected_nodes,
+        )
 
     except KeyboardInterrupt:
         sys.exit(0)
