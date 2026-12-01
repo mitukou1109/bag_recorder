@@ -1,33 +1,44 @@
 """User interface management for bag recorder."""
 
-from typing import List, Optional, Tuple
-
 import sys
 import termios
 
-from bag_recorder.check_scroll import CheckScroll
+import bullet.cursor as cursor
+import bullet.utils as utils
 
-# UI Constants
-UI_ALIGN = 4
-UI_MARGIN = 2
-UI_CHECK_CHAR = "*"
-UI_PROMPT = "Choose topics to record:"
+from bag_recorder.check_scroll import CheckScroll, Navigation
 
 
-def select_topics(
-    topics: List[str],
-    cached_selection: Optional[List[bool]],
-    cached_process_indices: Optional[List[int]],
-) -> List[Tuple[str, int]]:
-    """Display UI for topic selection.
+def select_recording(
+    topics: list[str],
+    cached_selection: list[bool] | None,
+    cached_process_indices: list[int] | None,
+    *,
+    nodes: list[str] | None = None,
+) -> tuple[list[tuple[str, int]], list[str]]:
+    """Select topics and, for ROS 2, nodes in separate tabs."""
+    topic_tab = CheckScroll(
+        prompt=(
+            "Choose topics to record:" if nodes is None
+            else "[Topics] (Tab to Parameters)"
+        ),
+        choices=topics,
+        checked=cached_selection,
+        process_indices=cached_process_indices,
+        tabbed=nodes is not None,
+    )
+    tabs = [topic_tab]
+    if nodes is not None:
+        tabs.append(
+            CheckScroll(
+                prompt="[Parameters] (Tab to Topics)"
+                + ("" if nodes else "  No nodes available"),
+                choices=nodes,
+                show_process_indices=False,
+                tabbed=True,
+            )
+        )
 
-    Args:
-        topics: Available topics
-        cached_selection: Previously selected topics
-
-    Returns:
-        List of selected topics
-    """
     tty_state = None
     if sys.stdin.isatty():
         try:
@@ -35,17 +46,16 @@ def select_topics(
         except termios.error:
             tty_state = None
 
-    selector = CheckScroll(
-        prompt=UI_PROMPT,
-        choices=topics,
-        check=UI_CHECK_CHAR,
-        checked=cached_selection,
-        process_indices=cached_process_indices,
-        align=UI_ALIGN,
-        margin=UI_MARGIN,
-    )
+    active = 0
+    utils.forceWrite("\033[?1049h")
     try:
-        return selector.launch()
+        with cursor.hide():
+            while tabs[active].launch() is Navigation.SWITCH_TAB:
+                active = 1 - active
+
+        selected_nodes = [node for node, _ in tabs[1].selections()] if nodes else []
+        return topic_tab.selections(), selected_nodes
     finally:
+        utils.forceWrite("\033[?1049l")
         if tty_state is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, tty_state)

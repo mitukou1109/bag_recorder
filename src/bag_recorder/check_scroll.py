@@ -1,22 +1,26 @@
 """Scrollable checkbox selection interface using bullet library."""
 
+import os
 import shutil
 import signal
 from collections.abc import Callable, Sequence
+from enum import Enum, auto
 from typing import Any, cast
 
 import bullet.charDef as charDef
 import bullet.colors as colors
-import bullet.cursor as cursor
 import bullet.keyhandler as keyhandler
 import bullet.utils as utils
 
 # Constants
-MIN_TERMINAL_LINES = 3
 UP_INDICATOR = "↑ ↑ ↑"
 DOWN_INDICATOR = "↓ ↓ ↓"
 DEFAULT_PROCESS_INDEX = 1
 UNASSIGNED_INDEX_LABEL = "-"
+
+
+class Navigation(Enum):
+    SWITCH_TAB = auto()
 
 
 class CheckScroll:
@@ -28,7 +32,6 @@ class CheckScroll:
         checked: Boolean list of checked states
         check: Character to display for checked items
         align: Left padding
-        margin: Space between checkbox and text
     """
 
     def __init__(
@@ -39,8 +42,9 @@ class CheckScroll:
         checked: Sequence[bool] | None = None,
         process_indices: Sequence[int | None] | None = None,
         check: str = "*",
-        align: int = 4,
-        margin: int = 2,
+        align: int = 1,
+        show_process_indices: bool = True,
+        tabbed: bool = False,
     ) -> None:
         """Initialize CheckScroll.
 
@@ -52,14 +56,9 @@ class CheckScroll:
             align: Left padding
             margin: Space between checkbox and text
 
-        Raises:
-            ValueError: If choices is empty or margin is negative
         """
-        if not choices:
-            raise ValueError("Choices cannot be empty!")
-        if margin < 0:
-            raise ValueError("Margin must be >= 0!")
-
+        self.show_process_indices = show_process_indices
+        self.tabbed = tabbed
         self.prompt = prompt
         self.choices = choices
         self.checked = (
@@ -89,27 +88,7 @@ class CheckScroll:
         self._normalize_indices_inplace()
 
         self.align = align
-        self.margin = margin
         self.check = check
-
-        self.max_width = len(max(self._choice_label(i) for i in range(len(choices))))
-        self._update_height()
-
-        signal.signal(signal.SIGWINCH, self._handle_window_change)
-
-    def render_rows(self) -> None:
-        """Render visible rows with scroll indicators."""
-        self._print_border(indicator=UP_INDICATOR if self.top != 0 else "")
-        utils.forceWrite("\n")
-
-        bottom = self.top + self.height
-        for i in range(self.top, bottom):
-            self._print_row(i)
-            utils.forceWrite("\n")
-
-        self._print_border(
-            indicator=DOWN_INDICATOR if bottom < len(self.choices) else ""
-        )
 
     def _choice_label(self, idx: int) -> str:
         """Build the display label for a choice.
@@ -120,68 +99,66 @@ class CheckScroll:
         Returns:
             Formatted label string
         """
-        if not self.checked[idx]:
-            return f"[{UNASSIGNED_INDEX_LABEL}] {self.choices[idx]}"
-        return f"[{self.process_indices[idx]}] {self.choices[idx]}"
+        marker = UNASSIGNED_INDEX_LABEL
+        if self.checked[idx]:
+            marker = str(self.process_indices[idx]) if self.show_process_indices else self.check
 
-    def _print_row(self, idx: int) -> None:
-        """Print a single row with proper formatting.
+        return f"[{marker}] {self.choices[idx]}"
 
-        Args:
-            idx: Index of the row to print
-        """
-        utils.forceWrite(" " * self.align)
+    def _render(self) -> None:
+        """Draw the visible rows without wrapping or scrolling the terminal."""
+        try:
+            columns, lines = os.get_terminal_size()
+        except OSError:
+            columns, lines = shutil.get_terminal_size()
 
-        is_selected = idx == self.pos
-        bg_color = (
-            colors.REVERSE
-            if is_selected
-            else colors.background["default"]
-        )
-        fg_color = (
-            colors.REVERSE
-            if is_selected
-            else colors.foreground["default"]
-        )
+        columns, lines = max(1, columns), max(1, lines)
+        show_prompt = bool(self.prompt) and (lines > 1 or not self.choices)
+        show_borders = lines >= 4
+        reserved_rows = int(show_prompt) + (2 if show_borders else 0)
+        height = min(len(self.choices), lines - reserved_rows)
+        self.top = max(0, min(self.top, self.pos, len(self.choices) - height))
+        if height and self.pos >= self.top + height:
+            self.top = self.pos - height + 1
 
-        # Print checkbox
-        checkbox = self.check if self.checked[idx] else " " * len(self.check)
-        utils.cprint(checkbox + " " * self.margin, fg_color, bg_color, end="")
+        indent = " " * min(self.align, max(0, columns - 12))
+        rows = []
+        if show_prompt:
+            rows.append(self.prompt[:columns])
+        if show_borders:
+            rows.append((indent + UP_INDICATOR)[:columns] if self.top else "")
 
-        # Print choice text with padding
-        label = self._choice_label(idx)
-        utils.cprint(label, fg_color, bg_color, end="")
-        padding = " " * (self.max_width - len(label))
-        utils.cprint(padding, on=bg_color, end="")
+        bottom = self.top + height
+        for idx in range(self.top, bottom):
+            label = (indent + self._choice_label(idx))[:columns]
+            if idx == self.pos:
+                label = colors.REVERSE + label + colors.RESET
+            rows.append(label)
 
-        utils.moveCursorHead()
+        if show_borders:
+            rows.append((indent + DOWN_INDICATOR)[:columns] if bottom < len(self.choices) else "")
 
-    def _print_border(self, indicator: str = "") -> None:
-        """Print border with optional scroll indicator.
-
-        Args:
-            indicator: Text to show in the border (e.g., scroll arrows)
-        """
-        utils.forceWrite(" " * (self.align + len(self.check) + self.margin))
-        utils.cprint(indicator, end="")
-        utils.moveCursorHead()
+        # Carriage returns cancel pending wrap when a row fills the last column.
+        utils.forceWrite("\033[H\033[J" + "\r\n".join(rows) + "\r")
 
     @keyhandler.register(charDef.SPACE_CHAR)
     def toggle_row(self) -> None:
         """Toggle the checkbox state of the current row."""
+        if not self.choices:
+            return
         self.checked[self.pos] = not self.checked[self.pos]
         if self.checked[self.pos]:
             if self.process_indices[self.pos] is None:
                 self.process_indices[self.pos] = DEFAULT_PROCESS_INDEX
         else:
             self.process_indices[self.pos] = None
-        self._normalize_process_indices()
-        self._print_row(self.pos)
+        self._normalize_indices_inplace()
+        self._render()
 
     @keyhandler.register(charDef.ARROW_LEFT_KEY)
     def decrease_process_index(self) -> None:
         """Decrease process index for the current checked row."""
-        if not self.checked[self.pos]:
+        if not self.show_process_indices or not self.choices or not self.checked[self.pos]:
             return
         current_value = self.process_indices[self.pos]
         if current_value is None:
@@ -189,12 +166,13 @@ class CheckScroll:
         if current_value == DEFAULT_PROCESS_INDEX:
             return
         self.process_indices[self.pos] = current_value - 1
-        self._normalize_process_indices()
+        self._normalize_indices_inplace()
+        self._render()
 
     @keyhandler.register(charDef.ARROW_RIGHT_KEY)
     def increase_process_index(self) -> None:
         """Increase process index for the current checked row."""
-        if not self.checked[self.pos]:
+        if not self.show_process_indices or not self.choices or not self.checked[self.pos]:
             return
         current_value = self.process_indices[self.pos]
         if current_value is None:
@@ -203,61 +181,30 @@ class CheckScroll:
         if current_value >= max_index:
             return
         self.process_indices[self.pos] = current_value + 1
-        self._normalize_process_indices()
+        self._normalize_indices_inplace()
+        self._render()
 
     @keyhandler.register(charDef.ARROW_UP_KEY)
     def move_up(self) -> None:
         """Move selection up, scrolling if necessary."""
-        if self.pos == self.top:
-            if self.top == 0:
-                return
-            # Scroll up
-            utils.moveCursorUp(1)
-            utils.clearConsoleDown(self.height + 1)
+        if self.pos > 0:
             self.pos -= 1
-            self.top -= 1
-            self.render_rows()
-            utils.moveCursorUp(self.height)
-        else:
-            # Move within visible area
-            utils.clearLine()
-            self.pos -= 1
-            self._print_row(self.pos + 1)
-            utils.moveCursorUp(1)
-            self._print_row(self.pos)
+            self._render()
 
     @keyhandler.register(charDef.ARROW_DOWN_KEY)
     def move_down(self) -> None:
         """Move selection down, scrolling if necessary."""
-        bottom = self.top + self.height
-        if self.pos == bottom - 1:
-            if bottom == len(self.choices):
-                return
-            # Scroll down
-            utils.moveCursorDown(1)
-            utils.clearConsoleUp(self.height + 2)
-            utils.moveCursorDown(1)
+        if self.pos + 1 < len(self.choices):
             self.pos += 1
-            self.top += 1
-            self.render_rows()
-            utils.moveCursorUp(1)
-        else:
-            # Move within visible area
-            utils.clearLine()
-            self.pos += 1
-            self._print_row(self.pos - 1)
-            utils.moveCursorDown(1)
-            self._print_row(self.pos)
+            self._render()
 
     @keyhandler.register(charDef.NEWLINE_KEY)
     def accept(self) -> list[tuple[str, int]]:
-        """Accept selection and return checked choices.
+        """Accept selection and return checked choices."""
+        return self.selections()
 
-        Returns:
-            List of selected choice strings
-        """
-        utils.moveCursorDown(self.top + self.height - self.pos + 1)
-        utils.forceWrite("\n")
+    def selections(self) -> list[tuple[str, int]]:
+        """Return the current checked choices."""
         selections: list[tuple[str, int]] = []
         for choice, process_index, is_checked in zip(
             self.choices, self.process_indices, self.checked
@@ -269,82 +216,39 @@ class CheckScroll:
     @keyhandler.register(charDef.INTERRUPT_KEY)
     def interrupt(self) -> None:
         """Handle keyboard interrupt (Ctrl+C)."""
-        utils.moveCursorDown(self.top + self.height - self.pos)
         raise KeyboardInterrupt
 
-    def launch(self) -> list[tuple[str, int]]:
+    @keyhandler.register(charDef.TAB_KEY)
+    def switch_tab(self) -> Navigation | None:
+        """Return control to the tab selector."""
+        if not self.tabbed:
+            return None
+
+        return Navigation.SWITCH_TAB
+
+    def launch(self) -> list[tuple[str, int]] | Navigation:
         """Launch the interactive selection UI.
 
         Returns:
             List of selected choices
         """
-        if self.prompt:
-            utils.forceWrite(self.prompt + "\n")
-
-        self.render_rows()
-        utils.moveCursorUp(self.height)
-
         handle_input = cast(Callable[[], Any | None], getattr(self, "handle_input"))
-        with cursor.hide():
+        previous_handler = signal.signal(signal.SIGWINCH, self._handle_window_change)
+        try:
+            self._render()
             while True:
                 result = handle_input()
                 if result is not None:
-                    return cast(list[tuple[str, int]], result)
-
-    def _update_height(self) -> None:
-        """Update the visible height based on terminal size."""
-        terminal_lines = shutil.get_terminal_size().lines
-        self.height = min(len(self.choices), terminal_lines - MIN_TERMINAL_LINES)
+                    return cast(list[tuple[str, int]] | Navigation, result)
+        finally:
+            signal.signal(signal.SIGWINCH, previous_handler)
 
     def _handle_window_change(self, *_) -> None:
-        """Handle terminal window resize events.
-
-        Args:
-            *_: Signal handler arguments (unused)
-        """
-        # Update height and adjust position if needed
-        self._update_height()
-        if self.pos >= self.top + self.height:
-            self.pos = self.top + self.height - 1
-
-        self._redraw()
-
-    def _refresh_after_index_change(self) -> None:
-        """Refresh UI after a process index update."""
-        new_width = max(self.max_width, len(self._choice_label(self.pos)))
-        if new_width != self.max_width:
-            self.max_width = new_width
-            self._redraw()
-            return
-        self._print_row(self.pos)
+        self._render()
 
     def _max_index(self) -> int:
         """Return the maximum allowed process index."""
-        return sum(1 for checked in self.checked if checked)
-
-    def _normalize_process_indices(self) -> None:
-        """Ensure indices are contiguous and within topic count."""
-        before = list(self.process_indices)
-        self._normalize_indices_inplace()
-
-        max_width = max(
-            self.max_width,
-            max(len(self._choice_label(i)) for i in range(len(self.choices))),
-        )
-        if max_width != self.max_width:
-            self.max_width = max_width
-            self._redraw()
-            return
-
-        if any(
-            old != new
-            for i, (old, new) in enumerate(zip(before, self.process_indices))
-            if i != self.pos
-        ):
-            self._redraw()
-            return
-
-        self._refresh_after_index_change()
+        return sum(self.checked)
 
     def _normalize_indices_inplace(self) -> None:
         """Normalize indices to be contiguous without touching the UI."""
@@ -367,17 +271,6 @@ class CheckScroll:
             process_index = self.process_indices[i]
             if checked and process_index is not None:
                 self.process_indices[i] = mapping[process_index]
-
-    def _redraw(self) -> None:
-        """Redraw the UI while keeping the cursor position."""
-        utils.moveCursorDown(self.top + self.height - self.pos + 1)
-        utils.clearConsoleUp(self.height + 3)
-        utils.moveCursorDown(1)
-
-        if self.prompt:
-            utils.forceWrite(self.prompt + "\n")
-        self.render_rows()
-        utils.moveCursorUp(self.top + self.height - self.pos)
 
 
 CheckScroll = cast(type[CheckScroll], keyhandler.init(CheckScroll))

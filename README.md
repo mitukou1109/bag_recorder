@@ -5,6 +5,7 @@ Interactive ROS bag recorder for ROS 1 and ROS 2.
 ## ✨ Features
 
 - **Interactive Topic Selection**: Choose topics to record with a scrollable checklist interface
+- **ROS 2 Parameter Recording**: Select nodes in the Parameters tab and save their parameters as YAML
 - **ROS 1 & ROS 2 Support**: Automatically detects your ROS version and uses the appropriate commands
 - **Topic Filtering**: Excludes common system topics (`/rosout`, `/rosout_agg`, `/parameter_events`) by default
 - **Selection Memory**: Remembers your last selection (including process indices) for faster setup on subsequent runs
@@ -82,10 +83,11 @@ merge-bag /path/to/output --options-file /path/to/options.yaml
 
 ### Interactive Controls
 
-- **↑/↓**: Navigate through topics
-- **Space**: Toggle topic selection
-- **←/→**: Change process index for the selected topic (checked only)
-- **Enter**: Start recording selected topics
+- **Tab**: Switch between Topics and Parameters (ROS 2)
+- **↑/↓**: Navigate through the active list
+- **Space**: Toggle the current selection
+- **←/→**: Change process index for the selected topic
+- **Enter**: Start recording
 - **Ctrl+C**: Cancel and exit
 
 ### Upgrade
