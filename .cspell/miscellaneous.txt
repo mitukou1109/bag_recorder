@@ -1,5 +1,6 @@
 keyhandler
 killpg
+pyproject
 sigwinch
 tcgetattr
 tcsadrain
