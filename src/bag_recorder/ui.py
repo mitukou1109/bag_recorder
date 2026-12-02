@@ -3,8 +3,7 @@
 import sys
 import termios
 
-import bullet.cursor as cursor
-import bullet.utils as utils
+from bullet import cursor, utils
 
 from bag_recorder.check_scroll import CheckScroll, Navigation
 
@@ -18,10 +17,7 @@ def select_recording(
 ) -> tuple[list[tuple[str, int]], list[str]]:
     """Select topics and, for ROS 2, nodes in separate tabs."""
     topic_tab = CheckScroll(
-        prompt=(
-            "Choose topics to record:" if nodes is None
-            else "[Topics] (Tab to Parameters)"
-        ),
+        prompt=("Choose topics to record:" if nodes is None else "[Topics] (Tab to Parameters)"),
         choices=topics,
         checked=cached_selection,
         process_indices=cached_process_indices,
@@ -31,8 +27,7 @@ def select_recording(
     if nodes is not None:
         tabs.append(
             CheckScroll(
-                prompt="[Parameters] (Tab to Topics)"
-                + ("" if nodes else "  No nodes available"),
+                prompt="[Parameters] (Tab to Topics)" + ("" if nodes else "  No nodes available"),
                 choices=nodes,
                 show_process_indices=False,
                 tabbed=True,

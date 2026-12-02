@@ -14,9 +14,7 @@ def main() -> None:
     args, output_option_args = parser.parse_known_args()
 
     try:
-        bag_arguments, positional_option_args = _split_bag_paths_and_options(
-            args.bag_paths
-        )
+        bag_arguments, positional_option_args = _split_bag_paths_and_options(args.bag_paths)
     except ValueError as error:
         parser.error(str(error))
     output_option_args = positional_option_args + output_option_args
@@ -25,9 +23,7 @@ def main() -> None:
         prefix_path = Path(bag_arguments[0])
         bag_paths = _find_bag_paths(prefix_path.parent, prefix_path.name)
         if not bag_paths:
-            raise FileNotFoundError(
-                f"No bag directories found for prefix: {prefix_path}"
-            )
+            raise FileNotFoundError(f"No bag directories found for prefix: {prefix_path}")
         default_uri = str(prefix_path)
     else:
         bag_paths = [Path(bag_path) for bag_path in bag_arguments]
@@ -49,14 +45,13 @@ def main() -> None:
     if args.options_file:
         if output_option_args:
             print(
-                "Warning: Ignoring output options specified as arguments since --options-file is provided."
+                "Warning: Ignoring output options specified as arguments "
+                "since --options-file is provided."
             )
         options_path = Path(args.options_file)
     else:
         try:
-            options_path = _create_options_file(
-                output_option_args, default_uri=default_uri
-            )
+            options_path = _create_options_file(output_option_args, default_uri=default_uri)
         except ValueError as error:
             parser.error(str(error))
 
@@ -72,10 +67,7 @@ def _create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "bag_paths",
         nargs="+",
-        help=(
-            "One bag path prefix, or multiple bag paths "
-            "to merge directly."
-        ),
+        help=("One bag path prefix, or multiple bag paths to merge directly."),
     )
     parser.add_argument(
         "--options-file",
@@ -115,9 +107,7 @@ def _find_bag_paths(root: Path, prefix: str) -> list[Path]:
     return sorted(
         path
         for path in root.iterdir()
-        if path.name.startswith(prefix)
-        and path.is_dir()
-        and (path / "metadata.yaml").is_file()
+        if path.name.startswith(prefix) and path.is_dir() and (path / "metadata.yaml").is_file()
     )
 
 

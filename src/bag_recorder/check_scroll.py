@@ -7,10 +7,7 @@ from collections.abc import Callable, Sequence
 from enum import Enum, auto
 from typing import Any, cast
 
-import bullet.charDef as charDef
-import bullet.colors as colors
-import bullet.keyhandler as keyhandler
-import bullet.utils as utils
+from bullet import charDef, colors, keyhandler, utils
 
 # Constants
 UP_INDICATOR = "↑ ↑ ↑"
@@ -71,9 +68,7 @@ class CheckScroll:
         self.top = 0
 
         if process_indices is None:
-            self.process_indices: list[int | None] = [
-                DEFAULT_PROCESS_INDEX
-            ] * len(self.choices)
+            self.process_indices: list[int | None] = [DEFAULT_PROCESS_INDEX] * len(self.choices)
         else:
             sanitized: list[int | None] = []
             for value in process_indices:
@@ -207,7 +202,7 @@ class CheckScroll:
         """Return the current checked choices."""
         selections: list[tuple[str, int]] = []
         for choice, process_index, is_checked in zip(
-            self.choices, self.process_indices, self.checked
+            self.choices, self.process_indices, self.checked, strict=False
         ):
             if is_checked and process_index is not None:
                 selections.append((choice, process_index))
@@ -232,7 +227,7 @@ class CheckScroll:
         Returns:
             List of selected choices
         """
-        handle_input = cast(Callable[[], Any | None], getattr(self, "handle_input"))
+        handle_input = cast(Callable[[], Any | None], self.handle_input)
         previous_handler = signal.signal(signal.SIGWINCH, self._handle_window_change)
         try:
             self._render()
