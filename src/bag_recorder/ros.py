@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import termios
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -184,6 +185,13 @@ def record_bag(
     first_bag = None
     dump_parameters = config is ROS2_CONFIG and bool(parameter_nodes)
 
+    tty_state = None
+    if sys.stdin.isatty():
+        try:
+            tty_state = termios.tcgetattr(sys.stdin.fileno())
+        except termios.error:
+            pass
+
     try:
         for process_index in sorted(grouped_topics):
             topics = grouped_topics[process_index]
@@ -211,6 +219,9 @@ def record_bag(
     except OSError:
         _shutdown_processes(processes)
         raise
+    finally:
+        if tty_state is not None:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, tty_state)
 
 
 def _extract_output_name(args: List[str], config: RosConfig) -> str | None:
