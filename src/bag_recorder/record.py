@@ -33,9 +33,7 @@ def main() -> None:
         topics = fetch_topic_list(ros_config.topic_list_cmd)
 
         # Load cached selection
-        cached_selection, cached_process_indices = load_cached_selection(
-            cache_path, topics
-        )
+        cached_selection, cached_process_indices = load_cached_selection(cache_path, topics)
 
         # Select topics and parameter nodes interactively
         selected_topics, selected_nodes = select_recording(

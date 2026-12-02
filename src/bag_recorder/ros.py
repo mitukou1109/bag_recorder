@@ -9,7 +9,6 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 # Constants
 EXCLUDED_TOPICS = [
@@ -28,8 +27,8 @@ BAG_START_TIMEOUT_SECONDS = 10
 class RosConfig:
     """ROS command and naming configuration."""
 
-    topic_list_cmd: List[str]
-    bag_record_cmd: List[str]
+    topic_list_cmd: list[str]
+    bag_record_cmd: list[str]
     output_flag: str
     timestamp_format: str
     default_name_template: str
@@ -68,7 +67,7 @@ def get_ros_config() -> RosConfig:
     return ROS1_CONFIG
 
 
-def fetch_topic_list(command: List[str]) -> List[str]:
+def fetch_topic_list(command: list[str]) -> list[str]:
     """Fetch available ROS topics.
 
     Args:
@@ -130,9 +129,7 @@ def _dump_node_parameters(node: str, destination: Path) -> None:
         print(f"Error dumping parameters for {node}: {error}", file=sys.stderr)
 
 
-def _dump_bag_parameters(
-    process: subprocess.Popen, bag_dir: Path, nodes: Sequence[str]
-) -> None:
+def _dump_bag_parameters(process: subprocess.Popen, bag_dir: Path, nodes: Sequence[str]) -> None:
     """Wait for rosbag2 to create its output directory, then dump parameters."""
     deadline = time.monotonic() + BAG_START_TIMEOUT_SECONDS
     while not bag_dir.is_dir():
@@ -152,8 +149,8 @@ def _dump_bag_parameters(
 
 def record_bag(
     config: RosConfig,
-    selections: List[Tuple[str, int]],
-    additional_args: List[str],
+    selections: list[tuple[str, int]],
+    additional_args: list[str],
     *,
     suffix: str = "",
     parameter_nodes: Sequence[str] = (),
@@ -170,7 +167,7 @@ def record_bag(
     if not selections:
         return
 
-    grouped_topics: Dict[int, List[str]] = {}
+    grouped_topics: dict[int, list[str]] = {}
     for topic, process_index in selections:
         grouped_topics.setdefault(process_index, []).append(topic)
 
@@ -224,7 +221,7 @@ def record_bag(
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, tty_state)
 
 
-def _extract_output_name(args: List[str], config: RosConfig) -> str | None:
+def _extract_output_name(args: list[str], config: RosConfig) -> str | None:
     """Remove output options and return the last supplied name."""
     flags = {config.output_flag}
     if config is ROS2_CONFIG:
@@ -241,7 +238,7 @@ def _extract_output_name(args: List[str], config: RosConfig) -> str | None:
             del args[index]
         elif index + 1 < len(args):
             name = args[index + 1]
-            del args[index:index + 2]
+            del args[index : index + 2]
         else:
             break
 
@@ -252,20 +249,18 @@ def _build_output_args(
     config: RosConfig,
     naming: BagNameConfig,
     process_index: int,
-) -> List[str]:
+) -> list[str]:
     """Build output args that guarantee unique bag names."""
     index = f"{naming.suffix}-{process_index}" if naming.suffix else str(process_index)
 
     if naming.output_name:
         name = f"{naming.output_name}-{index}"
     else:
-        name = config.default_name_template.format(
-            timestamp=naming.timestamp, index=index
-        )
+        name = config.default_name_template.format(timestamp=naming.timestamp, index=index)
     return [config.output_flag, name]
 
 
-def _shutdown_processes(processes: List[subprocess.Popen]) -> None:
+def _shutdown_processes(processes: list[subprocess.Popen]) -> None:
     """Gracefully stop bag processes after Ctrl+C."""
     for process in processes:
         _send_sigint(process)

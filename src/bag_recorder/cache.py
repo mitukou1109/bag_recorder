@@ -2,7 +2,6 @@
 
 import hashlib
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 # Constants
 CACHE_DIR = Path.home() / ".cache" / "bag_recorder"
@@ -27,8 +26,8 @@ def get_cache_path() -> Path:
 
 
 def load_cached_selection(
-    cache_path: Path, topics: List[str]
-) -> Tuple[Optional[List[bool]], Optional[List[int]]]:
+    cache_path: Path, topics: list[str]
+) -> tuple[list[bool] | None, list[int] | None]:
     """Load previously selected topics from cache.
 
     Args:
@@ -52,15 +51,13 @@ def load_cached_selection(
             else:
                 cached_indices[entry] = DEFAULT_PROCESS_INDEX
         checked = [topic in cached_indices for topic in topics]
-        process_indices = [
-            cached_indices.get(topic, DEFAULT_PROCESS_INDEX) for topic in topics
-        ]
+        process_indices = [cached_indices.get(topic, DEFAULT_PROCESS_INDEX) for topic in topics]
         return checked, process_indices
     except FileNotFoundError:
         return None, None
 
 
-def save_selection(cache_path: Path, topics: List[Tuple[str, int]]) -> None:
+def save_selection(cache_path: Path, topics: list[tuple[str, int]]) -> None:
     """Save selected topics to cache.
 
     Args:
@@ -68,6 +65,4 @@ def save_selection(cache_path: Path, topics: List[Tuple[str, int]]) -> None:
         topics: Selected topics and their process indices
     """
     with open(cache_path, "w") as f:
-        f.write(
-            "\n".join(f"{topic}{CACHE_SEPARATOR}{index}" for topic, index in topics)
-        )
+        f.write("\n".join(f"{topic}{CACHE_SEPARATOR}{index}" for topic, index in topics))
